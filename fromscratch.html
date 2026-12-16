@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Surfing 101 | Hayden Hedman</title>
+    <link rel="icon" type="image/x-icon" href="assets/favicon.ico">
+    <link rel="stylesheet" href="css/fromscratch.css">
+</head>
+<body>
+    <div id="top" class="banner">
+        <h1>Surfing 101</h1>
+        <p class="tagline">The basics of catching a wave</p>
+        <div class="nav">
+            <a href="index.html">Home</a>
+            <a href="about.html">About</a>
+            <a href="post.html">Project</a>
+            <a href="webapp.html">Play Wave Rider</a>
+        </div>
+    </div>
+
+    <div class="content">
+        <!-- On-page anchors -->
+        <div class="card">
+            <h2>On this page</h2>
+            <p class="jump-links">
+                <a href="#steps">Catching a wave</a>
+                <a href="#video">Video lesson</a>
+                <a href="#graph">Tableau graph</a>
+                <a href="#game">The game</a>
+            </p>
+        </div>
+
+        <div class="card" id="steps">
+            <h2>Catching your first wave</h2>
+            <div class="columns">
+                <div class="column">
+                    <!-- Unordered lists inside an ordered list -->
+                    <ol>
+                        <li>Get your gear
+                            <ul>
+                                <li>A big, soft-top board (easier to balance on)</li>
+                                <li>A leash, so the board stays with you</li>
+                                <li>A wetsuit if the water is cold</li>
+                            </ul>
+                        </li>
+                        <li>Pick a spot
+                            <ul>
+                                <li>Small waves and a sandy bottom</li>
+                                <li>Plenty of space from other surfers</li>
+                            </ul>
+                        </li>
+                        <li>Ride the wave
+                            <ul>
+                                <li>Paddle toward shore as the wave reaches you</li>
+                                <li>Pop up to your feet in one motion</li>
+                                <li>Keep your knees bent and look ahead</li>
+                            </ul>
+                        </li>
+                    </ol>
+                </div>
+                <div class="column">
+                    <img src="assets/img/surfer.jpg" alt="Surfer in a black wetsuit riding a breaking wave">
+                    <p class="caption">Newcastle Beach, Australia. Photo by KeepActive Australia,
+                        <a href="https://commons.wikimedia.org/wiki/File:A_surfer_in_a_black_wetsuit_riding_a_breaking_wave_off_Newcastle_Beach,_New_South_Wales,_Australia.jpg">Wikimedia Commons</a>,
+                        <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</p>
+                </div>
+            </div>
+        </div>
+
+        <div class="card" id="video">
+            <h2>Video lesson</h2>
+            <p>This beginner's guide is from the YouTube channel How to Rip.</p>
+            <iframe class="video" src="https://www.youtube.com/embed/9Ralave0cFg"
+                title="The Complete Beginners Guide To Surfing"
+                referrerpolicy="strict-origin-when-cross-origin"
+                allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+        </div>
+
+        <div class="card" id="graph">
+            <h2>Interactive graph</h2>
+            <iframe class="tableau" title="Reported shark attacks in the U.S."
+                src="https://public.tableau.com/views/ReportedU_S_SharkAttacksFinal/ReportedSharkAttacksUS9?:showVizHome=no&amp;:embed=true"></iframe>
+            <p class="caption"><a href="https://public.tableau.com/app/profile/erin.potter/viz/ReportedU_S_SharkAttacksFinal/ReportedSharkAttacksUS9">Graph by Erin Potter on Tableau Public</a></p>
+        </div>
+
+        <div class="card" id="game">
+            <h2>Try it while surfing the web from your couch!</h2>
+            <p>Wave Rider is a small browser game made in collaboration with AI. Dodge the waves and rocks, and grab shells for extra points.</p>
+            <p><a class="button" href="webapp.html">Play Wave Rider</a></p>
+        </div>
+
+        <p class="back-to-top"><a href="#top">Back to top</a></p>
+    </div>
+</body>
+</html>

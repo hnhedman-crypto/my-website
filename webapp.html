@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Wave Rider</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    height: 100%;
+    background: #0b2a3d;
+    font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+    overflow: hidden;
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  #wrap {
+    position: relative;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  canvas {
+    display: block;
+    border-radius: 12px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+    cursor: pointer;
+  }
+
+  #back {
+    position: fixed;
+    top: 10px;
+    left: 10px;
+    z-index: 1;
+    padding: 6px 12px;
+    border-radius: 6px;
+    background: #0b2a3d;
+    color: #fff;
+    font-size: 14px;
+  }
+</style>
+</head>
+<body>
+<a id="back" href="fromscratch.html">&larr; Back</a>
+<div id="wrap"><canvas id="game"></canvas></div>
+
+<script>
+(() => {
+  // ---------- Setup ----------
+  const W = 420, H = 680;           // logical size
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+
+  function resize() {
+    const scale = Math.min(window.innerWidth / W, window.innerHeight / H, 1.6);
+    const dpr = window.devicePixelRatio || 1;
+    canvas.style.width = (W * scale) + 'px';
+    canvas.style.height = (H * scale) + 'px';
+    canvas.width = W * scale * dpr;
+    canvas.height = H * scale * dpr;
+    ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---------- Constants ----------
+  const GRAVITY = 1500;      // px/s^2
+  const FLAP = -470;         // px/s
+  const MAX_FALL = 650;
+  const SEA_Y = H - 90;      // ocean surface line
+  const GAP_START = 200;
+  const GAP_MIN = 145;
+  const SPEED_START = 160;
+  const SPEED_MAX = 290;
+  const SPACING = 230;       // distance between obstacles
+  const OB_W = 70;
+
+  const BEST_KEY = 'waveRiderBest';
+  let best = +(localStorage.getItem(BEST_KEY) || 0);
+
+  // ---------- State ----------
+  let state, surfer, obstacles, shells, particles, score, speed, t, distSinceSpawn, shake, flash;
+
+  function reset() {
+    state = 'ready';            // ready | play | over
+    surfer = { x: 110, y: H * 0.42, vy: 0, r: 16, tilt: 0 };
+    obstacles = [];
+    shells = [];
+    particles = [];
+    score = 0;
+    speed = SPEED_START;
+    t = 0;
+    distSinceSpawn = SPACING;   // spawn first soon
+    shake = 0;
+    flash = 0;
+  }
+  reset();
+
+  // Background parallax layers (seeded once)
+  const clouds = Array.from({ length: 6 }, (_, i) => ({
+    x: Math.random() * W, y: 40 + Math.random() * 160, s: 0.6 + Math.random() * 0.8
+  }));
+  const gulls = Array.from({ length: 3 }, () => ({
+    x: Math.random() * W, y: 60 + Math.random() * 120, p: Math.random() * 6
+  }));
+
+  // ---------- Input ----------
+  function flap() {
+    if (state === 'ready') { state = 'play'; }
+    if (state === 'play') {
+      surfer.vy = FLAP;
+      spray(surfer.x - 10, surfer.y + 14, 6, '#ffffff');
+    } else if (state === 'over' && t > 0.6) {
+      reset();
+    }
+  }
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+      e.preventDefault(); flap();
+    }
+  });
+  canvas.addEventListener('pointerdown', e => { e.preventDefault(); flap(); });
+
+  // ---------- Helpers ----------
+  function spray(x, y, n, color) {
+    for (let i = 0; i < n; i++) {
+      particles.push({
+        x, y,
+        vx: -60 - Math.random() * 120,
+        vy: -40 + Math.random() * 120,
+        life: 0.4 + Math.random() * 0.4,
+        age: 0,
+        r: 1.5 + Math.random() * 2.5,
+        color
+      });
+    }
+  }
+
+  function spawnObstacle() {
+    const gap = Math.max(GAP_MIN, GAP_START - score * 2.5);
+    const minTop = 70;
+    const maxTop = SEA_Y - gap - 40;
+    const top = minTop + Math.random() * (maxTop - minTop);
+    obstacles.push({ x: W + 10, top, gap, passed: false, seed: Math.random() * 1000 });
+    // Sometimes place a shell in the gap for bonus points
+    if (Math.random() < 0.45) {
+      shells.push({ x: W + 10 + OB_W / 2, y: top + gap / 2 + (Math.random() - 0.5) * gap * 0.4, got: false, bob: Math.random() * 6 });
+    }
+  }
+
+  function circleRect(cx, cy, r, rx, ry, rw, rh) {
+    const nx = Math.max(rx, Math.min(cx, rx + rw));
+    const ny = Math.max(ry, Math.min(cy, ry + rh));
+    const dx = cx - nx, dy = cy - ny;
+    return dx * dx + dy * dy < r * r;
+  }
+
+  function die() {
+    if (state !== 'play') return;
+    state = 'over';
+    t = 0;
+    shake = 12;
+    flash = 1;
+    spray(surfer.x, surfer.y, 30, '#e8f7ff');
+    if (score > best) { best = score; localStorage.setItem(BEST_KEY, best); }
+  }
+
+  // ---------- Update ----------
+  function update(dt) {
+    t += dt;
+    shake = Math.max(0, shake - dt * 40);
+    flash = Math.max(0, flash - dt * 3);
+
+    // Background always drifts
+    const bgSpeed = state === 'over' ? 0 : speed;
+    clouds.forEach(c => { c.x -= bgSpeed * 0.12 * c.s * dt; if (c.x < -100) { c.x = W + 80; c.y = 40 + Math.random() * 160; } });
+    gulls.forEach(g => { g.x -= (bgSpeed * 0.25 + 20) * dt; g.p += dt * 8; if (g.x < -30) { g.x = W + 30 + Math.random() * 200; g.y = 60 + Math.random() * 120; } });
+
+    if (state === 'ready') {
+      surfer.y = H * 0.42 + Math.sin(t * 3) * 10;
+      surfer.tilt = Math.sin(t * 3) * 0.1;
+    }
+
+    if (state === 'play') {
+      speed = Math.min(SPEED_MAX, SPEED_START + score * 4);
+
+      surfer.vy = Math.min(MAX_FALL, surfer.vy + GRAVITY * dt);
+      surfer.y += surfer.vy * dt;
+      surfer.tilt = Math.max(-0.5, Math.min(0.9, surfer.vy / 700));
+
+      // Wake trail
+      if (Math.random() < 0.5) {
+        particles.push({ x: surfer.x - 18, y: surfer.y + 14, vx: -speed * 0.6, vy: 10, life: 0.5, age: 0, r: 2 + Math.random() * 2, color: 'rgba(255,255,255,0.8)' });
+      }
+
+      // Spawn
+      distSinceSpawn += speed * dt;
+      if (distSinceSpawn >= SPACING) { distSinceSpawn = 0; spawnObstacle(); }
+
+      // Move obstacles + collide
+      for (const o of obstacles) {
+        o.x -= speed * dt;
+        if (!o.passed && o.x + OB_W < surfer.x - surfer.r) {
+          o.passed = true; score++;
+        }
+        const r = surfer.r - 3; // forgiving hitbox
+        if (circleRect(surfer.x, surfer.y, r, o.x, -50, OB_W, o.top + 50) ||
+            circleRect(surfer.x, surfer.y, r, o.x, o.top + o.gap, OB_W, H)) {
+          die();
+        }
+      }
+      obstacles = obstacles.filter(o => o.x > -OB_W - 20);
+
+      for (const s of shells) {
+        s.x -= speed * dt; s.bob += dt * 4;
+        const sy = s.y + Math.sin(s.bob) * 4;
+        if (!s.got && Math.hypot(s.x - surfer.x, sy - surfer.y) < surfer.r + 12) {
+          s.got = true; score += 2;
+          spray(s.x, sy, 14, '#ffd36e');
+        }
+      }
+      shells = shells.filter(s => s.x > -30 && !s.got);
+
+      // Wipeout: ocean or sky
+      if (surfer.y + surfer.r > SEA_Y + 8) { surfer.y = SEA_Y + 8 - surfer.r; die(); }
+      if (surfer.y - surfer.r < 0) { surfer.y = surfer.r; surfer.vy = 0; }
+    }
+
+    if (state === 'over') {
+      // sink into the waves
+      surfer.vy = Math.min(300, surfer.vy + GRAVITY * 0.6 * dt);
+      surfer.y = Math.min(SEA_Y + 30, surfer.y + surfer.vy * dt);
+      surfer.tilt += dt * 4;
+    }
+
+    for (const p of particles) {
+      p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 300 * dt;
+    }
+    particles = particles.filter(p => p.age < p.life);
+  }
+
+  // ---------- Drawing ----------
+  function drawSky() {
+    const g = ctx.createLinearGradient(0, 0, 0, SEA_Y);
+    g.addColorStop(0, '#ff9a6b');
+    g.addColorStop(0.45, '#ffc98b');
+    g.addColorStop(1, '#ffe7b3');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, SEA_Y + 12); // overlap the moving waterline
+
+    // Sun
+    const sx = W * 0.72, sy = SEA_Y - 120;
+    const sg = ctx.createRadialGradient(sx, sy, 10, sx, sy, 120);
+    sg.addColorStop(0, 'rgba(255,255,220,0.95)');
+    sg.addColorStop(0.35, 'rgba(255,220,140,0.6)');
+    sg.addColorStop(1, 'rgba(255,200,120,0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath(); ctx.arc(sx, sy, 120, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff6d8';
+    ctx.beginPath(); ctx.arc(sx, sy, 38, 0, Math.PI * 2); ctx.fill();
+
+    // Clouds
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    clouds.forEach(c => {
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, 40 * c.s, 14 * c.s, 0, 0, Math.PI * 2);
+      ctx.moveTo(c.x + 48 * c.s, c.y - 8 * c.s);
+      ctx.ellipse(c.x + 22 * c.s, c.y - 8 * c.s, 26 * c.s, 14 * c.s, 0, 0, Math.PI * 2);
+      ctx.moveTo(c.x, c.y - 4 * c.s);
+      ctx.ellipse(c.x - 20 * c.s, c.y - 4 * c.s, 20 * c.s, 10 * c.s, 0, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Distant gulls
+    ctx.strokeStyle = 'rgba(80,60,60,0.6)';
+    ctx.lineWidth = 2;
+    gulls.forEach(g => {
+      const f = Math.sin(g.p) * 4;
+      ctx.beginPath();
+      ctx.moveTo(g.x - 8, g.y + f);
+      ctx.quadraticCurveTo(g.x - 4, g.y - 4, g.x, g.y);
+      ctx.quadraticCurveTo(g.x + 4, g.y - 4, g.x + 8, g.y + f);
+      ctx.stroke();
+    });
+
+    // Far island
+    ctx.fillStyle = 'rgba(120,90,110,0.35)';
+    ctx.beginPath();
+    ctx.moveTo(0, SEA_Y);
+    ctx.quadraticCurveTo(70, SEA_Y - 50, 150, SEA_Y - 10);
+    ctx.quadraticCurveTo(190, SEA_Y - 25, 230, SEA_Y);
+    ctx.fill();
+  }
+
+  // Top obstacle: a curling wave lip. Bottom: a reef rock spire.
+  function drawObstacle(o) {
+    const x = o.x, w = OB_W;
+
+    // --- Curling wave (top) ---
+    const lipY = o.top;
+    const wg = ctx.createLinearGradient(x, 0, x + w, 0);
+    wg.addColorStop(0, '#0e6f8f');
+    wg.addColorStop(0.6, '#1aa3c4');
+    wg.addColorStop(1, '#5fd3e6');
+    ctx.fillStyle = wg;
+    ctx.beginPath();
+    ctx.moveTo(x, -10);
+    ctx.lineTo(x + w, -10);
+    ctx.lineTo(x + w, lipY - 18);
+    ctx.quadraticCurveTo(x + w + 6, lipY + 4, x + w - 18, lipY + 6);   // curl tip
+    ctx.quadraticCurveTo(x + w * 0.35, lipY + 10, x, lipY - 6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Foam on the lip
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(x, lipY - 6);
+    ctx.quadraticCurveTo(x + w * 0.35, lipY + 10, x + w - 18, lipY + 6);
+    ctx.quadraticCurveTo(x + w + 6, lipY + 4, x + w, lipY - 18);
+    ctx.quadraticCurveTo(x + w - 6, lipY - 4, x + w - 20, lipY - 2);
+    ctx.quadraticCurveTo(x + w * 0.35, lipY + 2, x, lipY - 12);
+    ctx.closePath();
+    ctx.fill();
+    // foam dots
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    for (let i = 0; i < 5; i++) {
+      const fx = x + 8 + ((o.seed * 7 + i * 13) % (w - 16));
+      const fy = lipY - 22 - ((o.seed * 3 + i * 17) % 40);
+      ctx.beginPath(); ctx.arc(fx, fy, 2 + (i % 3), 0, Math.PI * 2); ctx.fill();
+    }
+    // inner stripe
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x + w * 0.3, 0);
+    ctx.lineTo(x + w * 0.3, lipY - 30);
+    ctx.stroke();
+
+    // --- Reef rock (bottom) ---
+    const rockTop = o.top + o.gap;
+    const rg = ctx.createLinearGradient(x, 0, x + w, 0);
+    rg.addColorStop(0, '#4a3b3f');
+    rg.addColorStop(0.5, '#6e5a5a');
+    rg.addColorStop(1, '#3a2e33');
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.moveTo(x - 4, H);
+    ctx.lineTo(x + 2, rockTop + 30);
+    ctx.lineTo(x + 14, rockTop + 6);
+    ctx.lineTo(x + 30, rockTop);
+    ctx.lineTo(x + 46, rockTop + 8);
+    ctx.lineTo(x + w - 4, rockTop + 4);
+    ctx.lineTo(x + w + 2, rockTop + 40);
+    ctx.lineTo(x + w + 4, H);
+    ctx.closePath();
+    ctx.fill();
+    // Moss / highlights
+    ctx.fillStyle = '#5f8a5a';
+    ctx.beginPath();
+    ctx.moveTo(x + 14, rockTop + 6);
+    ctx.lineTo(x + 30, rockTop);
+    ctx.lineTo(x + 46, rockTop + 8);
+    ctx.lineTo(x + 40, rockTop + 14);
+    ctx.lineTo(x + 22, rockTop + 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x + 20, rockTop + 40); ctx.lineTo(x + 34, rockTop + 70);
+    ctx.moveTo(x + 50, rockTop + 30); ctx.lineTo(x + 44, rockTop + 90);
+    ctx.stroke();
+  }
+
+  function drawShell(s) {
+    const y = s.y + Math.sin(s.bob) * 4;
+    ctx.save();
+    ctx.translate(s.x, y);
+    ctx.fillStyle = 'rgba(255,230,150,0.35)';
+    ctx.beginPath(); ctx.arc(0, 0, 16, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffb38a';
+    ctx.beginPath();
+    ctx.moveTo(0, 8);
+    ctx.arc(0, 0, 10, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#d9735a';
+    ctx.lineWidth = 1.5;
+    for (let i = -2; i <= 2; i++) {
+      ctx.beginPath();
+      ctx.moveTo(0, 8);
+      ctx.lineTo(Math.sin(i * 0.5) * 10, -Math.cos(i * 0.5) * 10 + 1);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawSea() {
+    // Body
+    const g = ctx.createLinearGradient(0, SEA_Y, 0, H);
+    g.addColorStop(0, '#1fa6c2');
+    g.addColorStop(1, '#0b4f6e');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(0, H);
+    for (let x = 0; x <= W; x += 10) {
+      ctx.lineTo(x, SEA_Y + Math.sin(x * 0.04 + t * 3) * 5 + Math.sin(x * 0.09 - t * 2) * 3);
+    }
+    ctx.lineTo(W, H);
+    ctx.fill();
+
+    // Foam crest line
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let x = 0; x <= W; x += 10) {
+      const y = SEA_Y + Math.sin(x * 0.04 + t * 3) * 5 + Math.sin(x * 0.09 - t * 2) * 3;
+      x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // Sparkles
+    ctx.fillStyle = 'rgba(255,255,255,0.4)';
+    for (let i = 0; i < 12; i++) {
+      const x = ((i * 53 - t * speed * 0.8) % W + W) % W;
+      const y = SEA_Y + 20 + (i * 37) % 60;
+      ctx.fillRect(x, y, 10, 2);
+    }
+  }
+
+  function drawSurfer() {
+    const { x, y, tilt } = surfer;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(tilt);
+
+    // Board
+    ctx.fillStyle = '#ffd23f';
+    ctx.beginPath();
+    ctx.ellipse(0, 14, 28, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ef476f';
+    ctx.fillRect(-26, 12, 52, 3);
+    ctx.fillStyle = '#26323a';
+    ctx.beginPath(); ctx.moveTo(-20, 18); ctx.lineTo(-26, 26); ctx.lineTo(-14, 19); ctx.fill(); // fin
+
+    // Legs
+    ctx.strokeStyle = '#8d5a3b';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-8, 10); ctx.lineTo(-4, -2);
+    ctx.moveTo(8, 10); ctx.lineTo(4, -2);
+    ctx.stroke();
+
+    // Shorts
+    ctx.fillStyle = '#118ab2';
+    ctx.fillRect(-7, -6, 14, 7);
+
+    // Torso
+    ctx.strokeStyle = '#a86b48';
+    ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(0, -6); ctx.lineTo(2, -18); ctx.stroke();
+
+    // Arms (out for balance)
+    ctx.lineWidth = 3.5;
+    const armWave = state === 'play' ? Math.max(-0.4, Math.min(0.4, -surfer.vy / 1000)) : Math.sin(t * 5) * 0.2;
+    ctx.beginPath();
+    ctx.moveTo(1, -15); ctx.lineTo(-14, -12 + armWave * 20);
+    ctx.moveTo(2, -15); ctx.lineTo(16, -18 - armWave * 20);
+    ctx.stroke();
+
+    // Head
+    ctx.fillStyle = '#a86b48';
+    ctx.beginPath(); ctx.arc(3, -24, 6, 0, Math.PI * 2); ctx.fill();
+    // Hair
+    ctx.fillStyle = '#3b2416';
+    ctx.beginPath(); ctx.arc(2, -26, 6, Math.PI, Math.PI * 2); ctx.fill();
+    ctx.fillRect(-4, -27, 4, 6);
+
+    ctx.restore();
+  }
+
+  function drawParticles() {
+    for (const p of particles) {
+      ctx.globalAlpha = 1 - p.age / p.life;
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function text(str, x, y, size, color = '#fff', align = 'center') {
+    ctx.font = `bold ${size}px "Trebuchet MS", sans-serif`;
+    ctx.textAlign = align;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(3, size / 7);
+    ctx.strokeStyle = 'rgba(11,42,61,0.85)';
+    ctx.strokeText(str, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(str, x, y);
+  }
+
+  function drawUI() {
+    if (state === 'play') {
+      text(String(score), W / 2, 70, 52);
+    }
+    if (state === 'ready') {
+      text('WAVE RIDER', W / 2, 150, 48, '#fff6d8');
+      text('Tap / Space to paddle up', W / 2, H * 0.58, 20);
+      text('Dodge the waves and reef rocks', W / 2, H * 0.58 + 28, 16, '#e8f7ff');
+      text('Grab shells for +2', W / 2, H * 0.58 + 52, 16, '#ffd36e');
+      if (best > 0) text('Best: ' + best, W / 2, H * 0.58 + 90, 18, '#fff6d8');
+    }
+    if (state === 'over') {
+      ctx.fillStyle = 'rgba(11,42,61,0.45)';
+      ctx.fillRect(0, 0, W, H);
+      // Card
+      const cw = 280, ch = 210, cx = (W - cw) / 2, cy = H * 0.26;
+      ctx.fillStyle = 'rgba(255,246,216,0.95)';
+      roundRect(cx, cy, cw, ch, 18); ctx.fill();
+      ctx.strokeStyle = '#ef476f'; ctx.lineWidth = 4;
+      roundRect(cx, cy, cw, ch, 18); ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ef476f';
+      ctx.font = 'bold 38px "Trebuchet MS", sans-serif';
+      ctx.fillText('WIPEOUT!', W / 2, cy + 52);
+      ctx.fillStyle = '#0b2a3d';
+      ctx.font = 'bold 22px "Trebuchet MS", sans-serif';
+      ctx.fillText('Score: ' + score, W / 2, cy + 100);
+      ctx.fillText('Best: ' + best, W / 2, cy + 132);
+      if (score > 0 && score === best) {
+        ctx.fillStyle = '#118ab2';
+        ctx.font = 'bold 16px "Trebuchet MS", sans-serif';
+        ctx.fillText('New best! 🤙', W / 2, cy + 160);
+      }
+      if (t > 0.6) {
+        ctx.fillStyle = '#0b2a3d';
+        ctx.font = '16px "Trebuchet MS", sans-serif';
+        ctx.globalAlpha = 0.6 + Math.sin(t * 5) * 0.4;
+        ctx.fillText('Tap / Space to paddle out again', W / 2, cy + 190);
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function draw() {
+    ctx.save();
+    if (shake > 0) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    drawSky();
+    obstacles.forEach(drawObstacle);
+    shells.forEach(drawShell);
+    drawSurfer();
+    drawSea();
+    drawParticles();
+    ctx.restore();
+    if (flash > 0) {
+      ctx.fillStyle = `rgba(255,255,255,${flash * 0.6})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+    drawUI();
+  }
+
+  // ---------- Loop ----------
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.033, (now - last) / 1000);
+    last = now;
+    update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
